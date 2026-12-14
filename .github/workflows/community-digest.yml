@@ -1,0 +1,65 @@
+name: 'Community digest'
+
+# Lists topics with activity in the last 24 hours on community.temporal.io and
+# posts the list with links to an internal Slack channel through the
+# COMMUNITY_DIGEST_SLACK_WEBHOOK secret. See bin/community-digest.js.
+#
+# A pull request that changes the digest runs the tests and a dry run, which
+# prints the report to the job summary instead of posting it.
+on:
+  schedule:
+    # Daily at 07:00 UTC (11 PM Pacific standard time).
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+    inputs:
+      lookback_hours:
+        description: 'Hours of activity to include'
+        default: '24'
+        required: false
+      dry_run:
+        description: 'Write the report to the job summary without posting to Slack'
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - 'bin/community-digest.js'
+      - 'bin/community-digest.test.js'
+      - '.github/workflows/community-digest.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: community-digest-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    name: 'Post the community digest'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Test
+        run: node --test bin/community-digest.test.js
+
+      - name: Build and post the digest
+        env:
+          LOOKBACK_HOURS: ${{ inputs.lookback_hours || '24' }}
+          DIGEST_SLACK_WEBHOOK: ${{ github.event_name != 'pull_request' && secrets.COMMUNITY_DIGEST_SLACK_WEBHOOK || '' }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' || inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            node bin/community-digest.js --dry-run
+          else
+            node bin/community-digest.js
+          fi
